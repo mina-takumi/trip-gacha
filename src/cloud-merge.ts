@@ -1,5 +1,6 @@
 import { diaryCutoff, pruneNotes, type DiaryEntry } from './diary.ts';
 import { emptyWalk } from './walk.ts';
+import { emptyWalkShards } from './walk-shards.ts';
 import { exportJson, type SaveData } from './store.ts';
 
 /**
@@ -7,7 +8,7 @@ import { exportJson, type SaveData } from './store.ts';
  * 最後にいた位置(lastFix)・閉じている間の区間(pending)・ならした現在地と距離の起点(walk)は位置そのものなので送らない
  */
 export function toRemoteJson(save: SaveData): string {
-  return exportJson({ ...save, lastFix: null, pending: [], walk: emptyWalk() });
+  return exportJson({ ...save, lastFix: null, pending: [], walk: emptyWalk(), walkShards: emptyWalkShards() });
 }
 
 /**

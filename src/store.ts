@@ -1,6 +1,7 @@
 import { CONFIG, RARITIES } from './config.ts';
 import type { CardRarity, Rarity } from './items.ts';
 import { emptyWalk, localDate, type WalkState } from './walk.ts';
+import { emptyWalkShards, parseWalkShards, type WalkShardsState } from './walk-shards.ts';
 import { stationItemId } from './gacha.ts';
 import { haversineDistanceM } from './geofence.ts';
 import { addDiary, parseDiary, parseNotes, pruneNotes, type DiaryEntry, type DiaryNotes } from './diary.ts';
@@ -43,6 +44,8 @@ export interface SaveData {
   friendWeek: string;
   /** 友達の駅で手に入れた駅(spotId → 日時)。行った駅には数えない */
   friendCards: Record<string, number>;
+  /** 15kmを超えた移動でもらえるかけらの、配った記録。端末だけで使う(0.15.0 で追加。古い記録には無い) */
+  walkShards: WalkShardsState;
 }
 
 export interface LastFix { lat: number; lon: number; t: number; distanceM: number }
@@ -58,7 +61,7 @@ export interface StorageLike {
 export const emptySave = (): SaveData => ({
   schemaVersion: SCHEMA_VERSION, collection: {}, spots: {}, visitedAt: {}, visitedDistanceM: {}, shards: 0, totalSpins: 0, walk: emptyWalk(),
   lastFix: null, passedAt: {}, busPass: { date: '', count: 0 }, pending: [], diary: [], diaryNotes: {}, rewards: {},
-  friendQueue: [], friendWeek: '', friendCards: {},
+  friendQueue: [], friendWeek: '', friendCards: {}, walkShards: emptyWalkShards(),
 });
 
 /** 端末に保存できるか(プライベートブラウズなどで使えないことがある) */
@@ -139,6 +142,7 @@ export function parseSave(text: string): SaveData {
     friendQueue: Array.isArray(raw.friendQueue) && raw.friendQueue.every((v: unknown) => typeof v === 'string') ? raw.friendQueue as string[] : [],
     friendWeek: typeof raw.friendWeek === 'string' ? raw.friendWeek : '',
     friendCards: isObj(raw.friendCards) && Object.values(raw.friendCards).every(isNum) ? raw.friendCards as Record<string, number> : {},
+    walkShards: parseWalkShards(raw.walkShards),
   };
 }
 

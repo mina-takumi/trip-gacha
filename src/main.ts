@@ -10,6 +10,7 @@ import { createGeofence, haversineDistanceM, type Fix } from './geofence.ts';
 import { createCatalog, type Spot } from './items.ts';
 import { drawRarity, metersToNextStep, pickCommon, secretChance, spotOdds, stationItemId } from './gacha.ts';
 import { addFix, distanceToday, localDate } from './walk.ts';
+import { claimWalkShards, dueWalkShards, settleWalkShards, type WalkShardsDue } from './walk-shards.ts';
 import { diaryDays, setNote } from './diary.ts';
 import {
   applyBusPassSpin, applyPassCount, applyPassRoute, applyShardSpin, applySpins, busPassToday, canShardSpin, cooldownRemainingMs, exportJson, hasTicket, isPassSegment, load, loadBackground, markVisited, parseSave, save, saveBackground, spinDistanceM, storageAvailable,
@@ -32,11 +33,11 @@ import qrcode from 'qrcode-generator';
 import { cloudEnabled, openFirebase, POLICY_URL } from './cloud.ts';
 import { createCloudSync, type CloudSync } from './cloud-sync.ts';
 import {
-  busDetailScreen, chooserSheet, cloudChoiceSheet, cloudDeleteSheet, cloudLoginSheet, detailScreen, diaryScreen, friendConfirmSheet, friendScanSheet, friendShowSheet, passModeSheet, progressSheet, shardInfoSheet, howtoSheet, shardSpinSheet, mainScreen, multiResultScreen, notesScreen, resultScreen, secretDetailScreen, settingsScreen, tabbar, zukanScreen,
+  busDetailScreen, chooserSheet, cloudChoiceSheet, cloudDeleteSheet, cloudLoginSheet, detailScreen, diaryScreen, friendConfirmSheet, friendScanSheet, friendShowSheet, passModeSheet, progressSheet, shardInfoSheet, howtoSheet, walkShardsSheet, shardSpinSheet, mainScreen, multiResultScreen, notesScreen, resultScreen, secretDetailScreen, settingsScreen, tabbar, zukanScreen,
   type CloudView, type RecordSummary, type Folds, type GeoStatus, type NearSpot, type SecretFace, type Tab, type ZukanTab,
 } from './ui/screens.ts';
 
-const VERSION = '0.14.0';
+const VERSION = '0.15.0';
 
 // 駅では駅のカード、バス停では共通のカードと、ごくまれに裏カード(バス停ごとに出る物が決まっている)が出る
 const spots: Spot[] = spotsJson.spots.map(({ id, name, kind, lat, lon, city }) => ({ id, name, kind, lat, lon, city }));
@@ -84,6 +85,8 @@ const state = {
   shardInfo: false,
   /** 遊び方を見せているか */
   howto: false,
+  /** 開いたときに知らせている、たくさん移動してもらえるかけら(知らせたあとに増えた分は含めない) */
+  walkOffer: null as WalkShardsDue | null,
   /** 設定の「その他」を開いているか */
   more: false,
   /** 自分のQRを見せているか・友達のQRを読んでいるか・友達の駅をまとめて回す前にたずねているか */
@@ -153,6 +156,7 @@ document.addEventListener('visibilitychange', () => {
     logFixes = 3;
     markLongRoll();
     render();
+    offerWalkShards();
   } else {
     passLog('裏に回った・画面を消した');
   }
@@ -414,7 +418,8 @@ function render(): void {
     : state.chooser ? chooserSheet(spotById.get(state.chooser.spotId)!.name, state.chooser.count)
     : state.shardSpot ? shardSpinSheet(spotById.get(state.shardSpot)!.name, state.save.shards)
     : state.shardInfo ? shardInfoSheet()
-    : state.howto ? howtoSheet() : '';
+    : state.howto ? howtoSheet()
+    : state.walkOffer ? walkShardsSheet(state.walkOffer.items, state.walkOffer.shards, localDate(Date.now())) : '';
   // 中身が同じなら描き直さない(測位のたびに作り直すと、押している途中のボタンが消える)
   if (sheet !== lastSheet) {
     sheetEl.innerHTML = sheet;
@@ -695,6 +700,15 @@ app.addEventListener('click', (e) => {
     case 'howto': state.howto = true; break;
     case 'more': state.more = !state.more; break;
     case 'howto-close': state.howto = false; writeLocal(HOWTO_KEY, true); break;
+    case 'walk-shards-claim': {
+      const offer = state.walkOffer;
+      state.walkOffer = null;
+      if (offer) {
+        state.save = claimWalkShards(state.save, Date.now(), offer.items).data;
+        persist();
+      }
+      break;
+    }
     case 'fold': {
       const key = el.dataset.fold as keyof Folds;
       folds[key] = !folds[key];
@@ -759,7 +773,8 @@ app.addEventListener('click', (e) => {
     case 'background': toggleBackground(); break;
     case 'import-apply':
       if (state.pendingImport) {
-        state.save = state.pendingImport.data;
+        // 今日の移動距離とかけらの配った記録は、この端末のまま(古いファイルで同じ分を何度ももらえないように)
+        state.save = { ...state.pendingImport.data, walk: state.save.walk, walkShards: state.save.walkShards };
         persist(true);
         showToast('記録を読み込みました。');
       }
@@ -962,7 +977,18 @@ async function processPending(): Promise<void> {
   }
 }
 
+/** 開いたときに、まだ配っていない分があれば知らせる(開いたまま超えた分は、次に開いたときに出る) */
+function offerWalkShards(): void {
+  if (allCards || state.walkOffer) return;
+  const due = dueWalkShards(state.save, Date.now());
+  if (due.shards <= 0) return;
+  state.walkOffer = due;
+  render();
+}
+
 function onFix(fix: Fix): void {
+  // 日付が変わって距離が0に戻る前に、前の日の分を取っておく
+  state.save = settleWalkShards(state.save, fix.t);
   state.fix = fix;
   state.accuracyM = fix.accuracyM;
   const accepted = geofence.update(fix).accepted;
@@ -1042,6 +1068,7 @@ startLocation();
 playIntro().then(() => {
   releaseDistance();
   render();
+  offerWalkShards();
 });
 // 待ち時間の残りと、日付の変わり目を表示に反映する
 setInterval(render, 15_000);

@@ -6,6 +6,7 @@ import type { GpsMode } from '../location.ts';
 import { BUS_PASS_SPOT, DIARY_NOTE_MAX, type DiaryDay, type DiaryNotes } from '../diary.ts';
 import { LINES, cityOf, type Progress } from '../progress.ts';
 import type { SaveData } from '../store.ts';
+import type { DayKm } from '../walk-shards.ts';
 import { cardHtml, placeholderHtml, type CardFace } from './card.ts';
 import { distanceLabel, esc, km } from './html.ts';
 import { icon } from './icons.ts';
@@ -435,6 +436,24 @@ export function howtoSheet(): string {
     </div>`;
 }
 
+/** 開いたときに出す、たくさん移動してもらえるかけらの知らせ。押す(背景も)と足す */
+export function walkShardsSheet(items: DayKm[], shards: number, today: string): string {
+  const label = (date: string) => {
+    if (date === today) return '今日';
+    const [, m, d] = date.split('-').map(Number);
+    return `${m}月${d}日`;
+  };
+  const rows = items.map((e) => `<li>${label(e.date)}は ${e.km}km分<b>${e.km * CONFIG.walkShardsPerKm}個</b></li>`).join('');
+  return `<div class="sheet-bg" data-act="walk-shards-claim"></div>
+    <div class="sheet panel" role="dialog" aria-modal="true" aria-label="たくさん移動したかけら">
+      <h3>たくさん移動した</h3>
+      <p>1日に${CONFIG.walkShardFreeKm}kmより多く移動すると、超えた1kmごとにかけら${CONFIG.walkShardsPerKm}個。</p>
+      <ul class="shard-uses">${rows}</ul>
+      <p>かけらを<b>${shards}個</b>もらえる。</p>
+      <button class="btn mustard" data-act="walk-shards-claim">受け取る</button>
+    </div>`;
+}
+
 /** ホームのかけらを押したときの、使い道のシート。2つ目は伏せる */
 export function shardInfoSheet(): string {
   return `<div class="sheet-bg" data-act="shard-info-close"></div>
@@ -445,6 +464,7 @@ export function shardInfoSheet(): string {
         <li>???</li>
       </ol>
       <p>路線や市の駅を全部まわると、1駅につきかけら${CONFIG.completeShardsPerStation}個もらえる。図鑑の「路線」で見られる。</p>
+      <p>1日に${CONFIG.walkShardFreeKm}kmより多く移動すると、1kmごとにかけら${CONFIG.walkShardsPerKm}個もらえる(${CONFIG.walkShardMaxKm}kmまで)。</p>
       <p>持っているカードがまた出ると、かけらになる。</p>
       <div class="shard-gain">${RARITIES.map((r) => `<span><i class="dot ${r}"></i>${RARITY_LABEL[r]}<b>${CONFIG.shardsFor[r]}個</b></span>`).join('')}</div>
       <button class="btn paper" data-act="shard-info-close">とじる</button>

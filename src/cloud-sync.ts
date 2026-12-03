@@ -140,7 +140,7 @@ export function createCloudSync(deps: SyncDeps) {
       const local = deps.getSave();
       if (which === 'server' && remote) {
         // 位置まわりはサーバーに無いので、この端末のまま
-        const next: SaveData = { ...parseSave(remote.json), lastFix: local.lastFix, pending: local.pending, walk: local.walk };
+        const next: SaveData = { ...parseSave(remote.json), lastFix: local.lastFix, pending: local.pending, walk: local.walk, walkShards: local.walkShards };
         asking = null;
         deps.setAsk(false);
         lastJson = toRemoteJson(next);

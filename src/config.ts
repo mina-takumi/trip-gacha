@@ -87,6 +87,10 @@ export const CONFIG = {
   /** 出発地・到着地からこの距離以内の駅に歩いて行けるとみなす(電車の候補) */
   passStationWalkM: 1500,
   /** 道すじが出ないときは、バス停の回す権利を直線距離1kmあたりこの回数、1区間で passCountMax 回まで */
+  /** 道の推測: 最短の道のほかに、道ごとの長さの感じ方を ±passSampleSpread の幅で変えて passSampleCount 本探し、passSampleShare 以上の割合の道が通る駅・バス停を通過にする(測定は Knowledge の route-infer-alternatives-no-gain) */
+  passSampleCount: 12,
+  passSampleSpread: 0.3,
+  passSampleShare: 0.3,
   passCountPerKm: 4,
   passCountMax: 10,
 

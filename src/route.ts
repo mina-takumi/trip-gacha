@@ -204,7 +204,7 @@ class Heap {
 }
 
 /** 道の上で s から t までのいちばん短い道すじ(mask の印がある道だけ通る)。点の並びと長さ */
-function shortestRoad(net: Network, s: number, t: number, mask: number): { pts: P[]; m: number } | null {
+function shortestRoad(net: Network, s: number, t: number, mask: number, pen?: Float64Array): { pts: P[]; m: number } | null {
   const n = net.nx.length;
   const g = new Float64Array(n).fill(Infinity);
   const via = new Int32Array(n).fill(-1);
@@ -223,7 +223,7 @@ function shortestRoad(net: Network, s: number, t: number, mask: number): { pts: 
       const e = net.adjEdge[j];
       if (!(net.eflag[e] & mask)) continue;
       const w = net.ea[e] === u ? net.eb[e] : net.ea[e];
-      const ng = g[u] + net.elen[e];
+      const ng = g[u] + net.elen[e] * (pen ? pen[e] : 1);
       if (ng < g[w]) { g[w] = ng; via[w] = e; heap.push(ng + h(w), w); }
     }
   }
@@ -240,7 +240,37 @@ function shortestRoad(net: Network, s: number, t: number, mask: number): { pts: 
     rev.push(...mids, [net.nx[from], net.ny[from]]);
     u = from;
   }
-  return { pts: rev.reverse(), m: g[t] };
+  // 罰点を付けて探したときも、道のりは本当の長さで返す
+  let m = 0;
+  for (let u = t; u !== s;) { const e = via[u]; m += net.elen[e]; u = net.ea[e] === u ? net.eb[e] : net.ea[e]; }
+  return { pts: rev.reverse(), m };
+}
+
+/** いちばん短い道(先頭)と、道ごとの長さの感じ方を少しずつ変えて探した道 passSampleCount 本。人はいつも最短の道を通らないため */
+function roadSamples(net: Network, s: number, t: number, mask: number): { pts: P[]; m: number }[] {
+  const first = shortestRoad(net, s, t, mask);
+  if (!first) return [];
+  const out = [first];
+  let seed = (s * 73856093) ^ (t * 19349663);
+  const rand = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 2 ** 32);
+  const pen = new Float64Array(net.elen.length);
+  for (let k = 0; k < CONFIG.passSampleCount; k++) {
+    for (let e = 0; e < pen.length; e++) pen[e] = 1 + CONFIG.passSampleSpread * (2 * rand() - 1);
+    const r = shortestRoad(net, s, t, mask, pen);
+    if (r) out.push(r);
+  }
+  return out;
+}
+
+/** 複数の道すじのうち passSampleShare 以上の割合が通る駅・バス停だけを通過にする(道のりは最初に近づく道すじのもの) */
+function votedPasses(lists: Pass[][]): Pass[] {
+  const along = new Map<string, number>(), votes = new Map<string, number>();
+  for (const l of lists) for (const p of l) {
+    along.set(p.spotId, Math.min(along.get(p.spotId) ?? Infinity, p.alongM));
+    votes.set(p.spotId, (votes.get(p.spotId) ?? 0) + 1);
+  }
+  return [...along].filter(([id]) => votes.get(id)! / lists.length >= CONFIG.passSampleShare)
+    .map(([spotId, alongM]) => ({ spotId, alongM })).sort((x, y) => x.alongM - y.alongM);
 }
 
 const lineLength = (pts: P[]) => pts.reduce((sum, p, i) => (i ? sum + dist(pts[i - 1], p) : 0), 0);
@@ -267,19 +297,21 @@ function passesAlong(net: Network, line: P[], near: number, offsetM = 0): Pass[]
 function walkCandidate(net: Network, A: P, B: P): Candidate | null {
   const s = nearestNode(net, A, WALK, CONFIG.passSnapM), t = nearestNode(net, B, WALK, CONFIG.passSnapM);
   if (s == null || t == null) return null;
-  const r = s === t ? { pts: [[net.nx[s], net.ny[s]] as P], m: 0 } : shortestRoad(net, s, t, WALK);
-  if (!r) return null;
-  const pts = [A, ...r.pts, B];
+  const roads = s === t ? [{ pts: [[net.nx[s], net.ny[s]] as P], m: 0 }] : roadSamples(net, s, t, WALK);
+  if (roads.length === 0) return null;
+  const lines = roads.map((r) => [A, ...r.pts, B]);
+  const pts = lines[0];
   const m = lineLength(pts);
   return {
     mode: 'walk', lengthM: m, fastestMs: msFor(m, CONFIG.passWalkMaxKmh), typicalMs: msFor(m, CONFIG.passWalkKmh),
-    line: pts.map(toLatLon), passes: passesAlong(net, pts, CONFIG.passNearM),
+    line: pts.map(toLatLon), passes: votedPasses(lines.map((l) => passesAlong(net, l, CONFIG.passNearM))),
   };
 }
 
 /** バス: 出発地と到着地の近くをこの順で通るバス路線があれば、いちばん早いもの。無ければ大きな道のいちばん短い道すじ */
 function busCandidate(net: Network, A: P, B: P): Candidate | null {
   let best: { pts: P[]; walkM: number; rideM: number } | null = null;
+  let altLines: P[][] = [];
   const near = CONFIG.passBusLineM;
   const cost = (walkM: number, rideM: number) => msFor(walkM, CONFIG.passWalkKmh) + msFor(rideM, CONFIG.passBusKmh);
   for (const line of net.bus) {
@@ -296,15 +328,17 @@ function busCandidate(net: Network, A: P, B: P): Candidate | null {
   if (!best) {
     const s = nearestNode(net, A, BUS, CONFIG.passBusLineM), t = nearestNode(net, B, BUS, CONFIG.passBusLineM);
     if (s == null || t == null || s === t) return null;
-    const r = shortestRoad(net, s, t, BUS);
-    if (!r) return null;
+    const roads = roadSamples(net, s, t, BUS);
+    if (roads.length === 0) return null;
+    const r = roads[0];
     best = { pts: [A, ...r.pts, B], walkM: dist(A, r.pts[0]) + dist(B, r.pts[r.pts.length - 1]), rideM: r.m };
+    altLines = roads.slice(1).map((o) => [A, ...o.pts, B]);
   }
   return {
     mode: 'bus', lengthM: best.walkM + best.rideM,
     fastestMs: msFor(best.walkM, CONFIG.passWalkMaxKmh) + msFor(best.rideM, CONFIG.passBusMaxKmh),
     typicalMs: cost(best.walkM, best.rideM) + CONFIG.passBusWaitMs,
-    line: best.pts.map(toLatLon), passes: passesAlong(net, best.pts, CONFIG.passNearM),
+    line: best.pts.map(toLatLon), passes: votedPasses([best.pts, ...altLines].map((l) => passesAlong(net, l, CONFIG.passNearM))),
   };
 }
 

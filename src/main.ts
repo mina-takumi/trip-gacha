@@ -31,13 +31,14 @@ import { claimRewards, progressOf } from './progress.ts';
 import { setBatch, applyFriendSpin, decodeQr, encodeQr, friendCandidates, friendStations, weekStart } from './friend.ts';
 import qrcode from 'qrcode-generator';
 import { cloudEnabled, openFirebase, POLICY_URL } from './cloud.ts';
+import { isPristine } from './cloud-merge.ts';
 import { createCloudSync, type CloudSync } from './cloud-sync.ts';
 import {
-  busDetailScreen, chooserSheet, cloudChoiceSheet, cloudDeleteSheet, cloudLoginSheet, detailScreen, diaryScreen, friendConfirmSheet, friendScanSheet, friendShowSheet, passModeSheet, progressSheet, shardInfoSheet, howtoSheet, walkShardsSheet, shardSpinSheet, mainScreen, multiResultScreen, notesScreen, resultScreen, secretDetailScreen, settingsScreen, tabbar, zukanScreen,
+  busDetailScreen, chooserSheet, cloudChoiceSheet, cloudDeleteSheet, cloudNewAccountSheet, cloudLoginSheet, detailScreen, diaryScreen, friendConfirmSheet, friendScanSheet, friendShowSheet, passModeSheet, progressSheet, shardInfoSheet, howtoSheet, walkShardsSheet, shardSpinSheet, mainScreen, multiResultScreen, notesScreen, resultScreen, secretDetailScreen, settingsScreen, tabbar, zukanScreen,
   type CloudView, type RecordSummary, type Folds, type GeoStatus, type NearSpot, type SecretFace, type Tab, type ZukanTab,
 } from './ui/screens.ts';
 
-const VERSION = '0.15.0';
+const VERSION = '0.16.0';
 
 // 駅では駅のカード、バス停では共通のカードと、ごくまれに裏カード(バス停ごとに出る物が決まっている)が出る
 const spots: Spot[] = spotsJson.spots.map(({ id, name, kind, lat, lon, city }) => ({ id, name, kind, lat, lon, city }));
@@ -97,7 +98,7 @@ const state = {
   cloudLogin: false,
   cloudDelete: false,
   /** 残す記録を選んで、消える方を確かめているときの選んだ側 */
-  cloudChoiceStep: null as 'server' | 'device' | null,
+  cloudChoiceStep: null as 'server' | 'device' | 'fresh' | null,
   /** 達成率で押した路線・市(line:… / city:…) */
   progDetail: null as string | null,
   zukanTab: 'station' as ZukanTab,
@@ -223,7 +224,9 @@ function choiceSheet(): string {
   if (!v?.choice) return '';
   const summary = (data: SaveData, savedAt: number): RecordSummary => ({ cards: cardTotal(data), shards: data.shards, spins: data.totalSpins, savedAt });
   const c = v.choice;
-  return cloudChoiceSheet(summary(c.remote, c.remoteSavedAt), summary(c.local, c.localSavedAt), state.cloudChoiceStep, v.state === 'syncing');
+  const busy = v.state === 'syncing';
+  if (c.kind === 'empty') return cloudNewAccountSheet(summary(c.local, c.localSavedAt), state.cloudChoiceStep === 'fresh' ? 'fresh' : null, busy);
+  return cloudChoiceSheet(summary(c.remote, c.remoteSavedAt), summary(c.local, c.localSavedAt), state.cloudChoiceStep === 'fresh' ? null : state.cloudChoiceStep, busy);
 }
 
 function persist(fromImport = false): void {
@@ -788,7 +791,13 @@ app.addEventListener('click', (e) => {
     case 'cloud-delete-ask': state.cloudDelete = true; break;
     case 'cloud-delete-cancel': state.cloudDelete = false; break;
     case 'cloud-delete-go': cloudDeleteGo(); return;
-    case 'cloud-choose': state.cloudChoiceStep = el.dataset.which as 'server' | 'device'; break;
+    case 'cloud-choose': state.cloudChoiceStep = el.dataset.which as 'server' | 'device' | 'fresh'; break;
+    case 'cloud-save-device':
+      void cloud?.choose('device').then(() => {
+        if (cloud?.view().state === 'error') showToast('できませんでした。通信を確かめて、もう一度試してください。');
+        render();
+      });
+      return;
     case 'cloud-choose-back': state.cloudChoiceStep = null; break;
     case 'cloud-choose-cancel': void cloud?.signOut().catch(() => showToast('ログアウトできませんでした。')); return;
     case 'cloud-choose-go': {
@@ -867,7 +876,7 @@ if (cloudEnabled && !allCards) {
     cloud = createCloudSync({
       api,
       getSave: () => state.save,
-      applySave: (s) => { state.save = s; persist(); showToast('サーバーの記録と合わせました。'); render(); },
+      applySave: (s) => { state.save = s; persist(); showToast(isPristine(s) ? '新しく始めました。' : 'サーバーの記録と合わせました。'); render(); },
       getSavedAt: () => { try { return Number(storage.getItem(SAVED_AT_KEY)) || 0; } catch { return 0; } },
       setSavedAt: (t) => { try { storage.setItem(SAVED_AT_KEY, String(t)); } catch { /* 覚えられなくても遊びは続ける */ } },
       getAsk: () => { try { return storage.getItem(CLOUD_ASK_KEY) === '1'; } catch { return false; } },

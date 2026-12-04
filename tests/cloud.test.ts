@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { isPristine, mergeSaves, needsChoice, toRemoteJson } from '../src/cloud-merge.ts';
+import { isPristine, mergeSaves, needsChoice, needsNewStartChoice, toRemoteJson } from '../src/cloud-merge.ts';
 import { createCloudSync, type CloudApi, type CloudUser, type RemoteDoc } from '../src/cloud-sync.ts';
 import { emptySave, parseSave, type SaveData } from '../src/store.ts';
 
@@ -473,4 +473,127 @@ test('選んで送れなかったら、選ぶ途中のままにする', async ()
   assert.equal(t.sync.view().state, 'error');
   assert.ok(t.sync.view().choice);
   assert.equal(t.ask, true);
+});
+
+// ---------- 記録の無いアカウントでログインしたとき ----------
+
+const emptyServer = () => setup({ local: deviceSave, savedAt: NOW - 10 });
+
+test('記録の無いアカウントに聞くのは、端末に遊んだ記録があるときだけ', () => {
+  assert.ok(needsNewStartChoice(deviceSave, null));
+  assert.ok(needsNewStartChoice(deviceSave, emptySave()));
+  assert.ok(!needsNewStartChoice(emptySave(), null));
+  assert.ok(!needsNewStartChoice(emptySave(), serverSave));
+  assert.ok(!needsNewStartChoice(deviceSave, serverSave));
+});
+
+test('ログインするを押して新しいアカウントなら、送らず反映もせず、選ぶのを待つ', async () => {
+  const t = emptyServer();
+  t.sync.start();
+  await t.sync.signIn();
+  await t.login();
+  assert.deepEqual(t.calls, ['signIn', 'pull']);
+  assert.equal(t.sync.view().choice?.kind, 'empty');
+  assert.equal(t.sync.view().choice?.local.shards, 48);
+  assert.equal(t.applied.length, 0);
+  assert.equal(t.pushed.length, 0);
+  t.save = { ...t.save, shards: 49 };
+  t.sync.changed();
+  t.sync.flush();
+  await t.sync.idle();
+  assert.equal(t.pushed.length, 0);
+});
+
+test('サーバーに遊んだ記録の無い記録だけがあるときも、新しいアカウントとして聞く', async () => {
+  const t = setup({ local: deviceSave, savedAt: NOW - 10, remote: { json: toRemoteJson(emptySave()), savedAt: NOW - 1000 } });
+  t.sync.start();
+  await t.sync.signIn();
+  await t.login();
+  assert.equal(t.sync.view().choice?.kind, 'empty');
+});
+
+test('端末の記録を保存を選ぶと、サーバーに送られる', async () => {
+  const t = emptyServer();
+  t.sync.start();
+  await t.sync.signIn();
+  await t.login();
+  await t.sync.choose('device');
+  assert.equal(t.pushed.length, 1);
+  assert.equal(parseSave(t.pushed[0].json).shards, 48);
+  assert.equal(t.sync.view().choice, null);
+  assert.equal(t.ask, false);
+  assert.equal(t.applied.length, 0);
+});
+
+test('新しく始めると、遊びの記録は空になり、位置と今日の距離・かけらを配った記録は端末のまま。空の記録は送らない', async () => {
+  const walkShards = { paid: { date: '2026-11-23', km: 3 }, owed: [{ date: '2026-11-22', km: 2 }] };
+  const walk = { ...emptySave().walk, dailyDistanceM: 21_000, distanceDate: '2026-11-24' };
+  const t = setup({ local: { ...deviceSave, walk, walkShards, lastFix: { lat: 1, lon: 2, t: 3, distanceM: 4 }, visitedAt: { s1: 5 }, diary: [] }, savedAt: NOW - 10 });
+  t.sync.start();
+  await t.sync.signIn();
+  await t.login();
+  await t.sync.choose('fresh');
+  assert.ok(isPristine(t.save));
+  assert.deepEqual(t.save.collection, {});
+  assert.deepEqual(t.save.visitedAt, {});
+  assert.deepEqual(t.save.walk, walk);
+  assert.deepEqual(t.save.walkShards, walkShards);
+  assert.deepEqual(t.save.lastFix, { lat: 1, lon: 2, t: 3, distanceM: 4 });
+  assert.equal(t.savedAt, 0);
+  assert.equal(t.pushed.length, 0);
+  assert.equal(t.sync.view().choice, null);
+  assert.equal(t.ask, false);
+  // そのあと遊んだら、いつもどおり送られる
+  t.save = { ...t.save, shards: 2 };
+  t.sync.changed();
+  t.sync.flush();
+  await t.sync.idle();
+  assert.equal(t.pushed.length, 1);
+});
+
+test('両方に記録があって違うときの窓では、新しく始めるは使えない', async () => {
+  const t = differing();
+  t.sync.start();
+  await t.sync.signIn();
+  await t.login();
+  await t.sync.choose('fresh');
+  assert.deepEqual(Object.keys(t.save.collection).sort(), ['a', 'c']);
+  assert.equal(t.sync.view().choice?.kind, 'differ');
+  assert.equal(t.applied.length, 0);
+});
+
+test('新しいアカウントでやめるとログアウトして、端末の記録はそのまま', async () => {
+  const t = emptyServer();
+  t.sync.start();
+  await t.sync.signIn();
+  await t.login();
+  await t.sync.signOut();
+  assert.equal(t.sync.view().choice, null);
+  assert.equal(t.save.shards, 48);
+  assert.equal(t.pushed.length, 0);
+});
+
+test('端末が空でサーバーにだけ記録があるときは、聞かずに読み込む', async () => {
+  const t = setup({ local: emptySave(), remote: { json: toRemoteJson(serverSave), savedAt: NOW - 1000 } });
+  t.sync.start();
+  await t.sync.signIn();
+  await t.login();
+  assert.equal(t.sync.view().choice, null);
+  assert.equal(t.save.shards, 455);
+});
+
+test('選ぶ途中で閉じたら、次に開いたときもまた聞く(新しいアカウント)', async () => {
+  const t = emptyServer();
+  t.ask = true;
+  t.sync.start();
+  await t.login();
+  assert.equal(t.sync.view().choice?.kind, 'empty');
+});
+
+test('開き直してログインが戻っただけなら、新しいアカウントでも聞かずに送る', async () => {
+  const t = emptyServer();
+  t.sync.start();
+  await t.login();
+  assert.equal(t.sync.view().choice, null);
+  assert.equal(t.pushed.length, 1);
 });

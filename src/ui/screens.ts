@@ -528,6 +528,31 @@ export function cloudChoiceSheet(server: RecordSummary, device: RecordSummary, s
     </div>`;
 }
 
+/**
+ * 記録の無いアカウントでログインしたとき、この端末の記録をどうするか。step が 'fresh' なら、消えるものを確かめる画面。
+ * 「この端末の記録を保存する」は失うものが無いので、確かめずに進む。背景を押しても閉じない
+ */
+export function cloudNewAccountSheet(device: RecordSummary, step: 'fresh' | null, busy: boolean): string {
+  const open = `<div class="sheet-bg"></div>
+    <div class="sheet panel" role="dialog" aria-modal="true" aria-label="この端末の記録をどうするか">`;
+  if (step) {
+    return `${open}
+      <h3>この端末の記録は消えます</h3>
+      <p>カード・かけら・回した回数・日記などの記録を消して、新しく始めます。元に戻せません。</p>
+      <button class="btn mustard" data-act="export">先に書き出す</button>
+      <button class="btn" data-act="cloud-choose-go" style="margin-top:12px"${busy ? ' disabled' : ''}>記録を消して新しく始める</button>
+      <button class="btn paper" data-act="cloud-choose-back" style="margin-top:12px">戻る</button>
+    </div>`;
+  }
+  return `${open}
+      <h3>記録のないアカウントです</h3>
+      <p>この端末の記録(カード${device.cards}枚・かけら${device.shards}個・回した回数${device.spins}回)を、このアカウントに保存するか、新しく始めるかを選んでください。</p>
+      <button class="btn mustard" data-act="cloud-save-device"${busy ? ' disabled' : ''}>この端末の記録を、このアカウントに保存する</button>
+      <button class="btn paper" data-act="cloud-choose" data-which="fresh" style="margin-top:12px">新しく始める</button>
+      <button class="btn paper" data-act="cloud-choose-cancel" style="margin-top:12px">やめる(ログアウト)</button>
+    </div>`;
+}
+
 const hhmm = (t: number) => `${String(new Date(t).getHours()).padStart(2, '0')}:${String(new Date(t).getMinutes()).padStart(2, '0')}`;
 
 /** 設定の1行。act を押す行は右に「›」を出す */

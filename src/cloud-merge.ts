@@ -33,6 +33,14 @@ export function needsChoice(local: SaveData, remote: SaveData): boolean {
   return content(local) !== content(remote);
 }
 
+/**
+ * ログインしたとき、端末に遊んだ記録があるのに、サーバーに記録が無い(または遊んだ記録が無い)か。
+ * 新しいアカウントで、この端末の記録を引き継ぐか、新しく始めるかを選んでもらう。サーバーが空のときだけ(端末が空なら失うものが無いので聞かない)
+ */
+export function needsNewStartChoice(local: SaveData, remote: SaveData | null): boolean {
+  return !isPristine(local) && (!remote || isPristine(remote));
+}
+
 const maxOf = (a: number | undefined, b: number | undefined) => Math.max(a ?? -Infinity, b ?? -Infinity);
 const minOf = (a: number | undefined, b: number | undefined) => Math.min(a ?? Infinity, b ?? Infinity);
 

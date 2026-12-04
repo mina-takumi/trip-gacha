@@ -1,5 +1,5 @@
-import { isPristine, mergeSaves, needsChoice, toRemoteJson } from './cloud-merge.ts';
-import { parseSave, type SaveData } from './store.ts';
+import { isPristine, mergeSaves, needsChoice, needsNewStartChoice, toRemoteJson } from './cloud-merge.ts';
+import { emptySave, parseSave, type SaveData } from './store.ts';
 
 export interface CloudUser { uid: string; email: string | null }
 export interface RemoteDoc { json: string; savedAt: number }
@@ -18,7 +18,13 @@ export interface CloudApi {
 }
 
 /** どちらの記録を残すかを選んでもらうときの材料。保存時刻が分からなければ 0 */
-export interface Choice { local: SaveData; localSavedAt: number; remote: SaveData; remoteSavedAt: number }
+/**
+ * kind: 'differ' は両方に記録があって中身が違うとき(サーバー / この端末)。
+ * 'empty' は端末に記録があってサーバーが空のとき(この端末の記録を保存 / 新しく始める)。このとき remote は空の記録
+ */
+export type ChoiceKind = 'differ' | 'empty';
+export type ChoiceWhich = 'server' | 'device' | 'fresh';
+export interface Choice { kind: ChoiceKind; local: SaveData; localSavedAt: number; remote: SaveData; remoteSavedAt: number }
 
 export interface SyncView {
   choice: Choice | null;
@@ -68,10 +74,18 @@ export function createCloudSync(deps: SyncDeps) {
   let queue: Promise<void> = Promise.resolve();
   let deleting = false;
   /** 選んでもらっている間の、サーバー側の記録。null でなければサーバーには送らない */
-  let asking: { remote: SaveData; savedAt: number } | null = null;
+  let asking: { kind: ChoiceKind; remote: SaveData; savedAt: number } | null = null;
 
   const set = (s: SyncView['state'], err: string | null = null) => { state = s; error = err; deps.onChange(); };
   const enqueue = (job: () => Promise<void>) => { queue = queue.then(job, job); return queue; };
+
+  /** 選んでもらう状態にして、サーバーには送らない */
+  function askChoice(kind: ChoiceKind, remote: SaveData, savedAt: number): void {
+    asking = { kind, remote, savedAt };
+    if (timerId) { deps.timer.clear(timerId); timerId = 0; }
+    lastSyncAt = deps.now();
+    set('idle');
+  }
 
   async function sync(): Promise<void> {
     if (!user || deleting) return;
@@ -91,17 +105,19 @@ export function createCloudSync(deps: SyncDeps) {
           // サーバーの記録が読めないときは、上書きしない
           throw new Error(`サーバーの記録を読めませんでした(${message(e)})`);
         }
-        if (deps.getAsk() && needsChoice(local, remoteSave)) {
-          asking = { remote: remoteSave, savedAt: remote.savedAt };
-          if (timerId) { deps.timer.clear(timerId); timerId = 0; }
-          lastSyncAt = deps.now();
-          set('idle');
+        const kind: ChoiceKind | null = needsChoice(local, remoteSave) ? 'differ' : needsNewStartChoice(local, remoteSave) ? 'empty' : null;
+        if (deps.getAsk() && kind) {
+          askChoice(kind, remoteSave, remote.savedAt);
           return;
         }
         merged = mergeSaves(local, remoteSave, savedAt, remote.savedAt, deps.now());
         savedAt = Math.max(savedAt, remote.savedAt);
         needPush = toRemoteJson(merged) !== remote.json;
       } else {
+        if (deps.getAsk() && needsNewStartChoice(local, null)) {
+          askChoice('empty', emptySave(), 0);
+          return;
+        }
         needPush = !isPristine(local);
       }
       asking = null;
@@ -131,14 +147,29 @@ export function createCloudSync(deps: SyncDeps) {
   }
 
   /** 選ばれた方だけを残す。選ばなかった方は消える */
-  async function keep(which: 'server' | 'device'): Promise<void> {
+  async function keep(which: ChoiceWhich): Promise<void> {
     if (!user || !asking) return;
     const uid = user.uid;
+    if (which === 'fresh') {
+      // 新しく始める(サーバーが空のときだけ)。遊びの記録を空にし、位置まわりと今日の距離・かけらを配った記録は端末のまま。空の記録は送らない
+      if (asking.kind !== 'empty') return;
+      const local = deps.getSave();
+      const next: SaveData = { ...emptySave(), lastFix: local.lastFix, pending: local.pending, walk: local.walk, walkShards: local.walkShards };
+      asking = null;
+      deps.setAsk(false);
+      lastJson = toRemoteJson(next);
+      deps.setSavedAt(0);
+      deps.applySave(next);
+      lastSyncAt = deps.now();
+      syncedAt = lastSyncAt;
+      set('ok');
+      return;
+    }
     set('syncing');
     try {
       const remote = await api.pull(uid);
       const local = deps.getSave();
-      if (which === 'server' && remote) {
+      if (which === 'server' && remote && asking.kind === 'differ') {
         // 位置まわりはサーバーに無いので、この端末のまま
         const next: SaveData = { ...parseSave(remote.json), lastFix: local.lastFix, pending: local.pending, walk: local.walk, walkShards: local.walkShards };
         asking = null;
@@ -176,10 +207,10 @@ export function createCloudSync(deps: SyncDeps) {
       });
     },
     view(): SyncView {
-      const choice = asking && { local: deps.getSave(), localSavedAt: deps.getSavedAt(), remote: asking.remote, remoteSavedAt: asking.savedAt };
+      const choice = asking && { kind: asking.kind, local: deps.getSave(), localSavedAt: deps.getSavedAt(), remote: asking.remote, remoteSavedAt: asking.savedAt };
       return { user, state, syncedAt, error, choice };
     },
-    choose(which: 'server' | 'device'): Promise<void> {
+    choose(which: ChoiceWhich): Promise<void> {
       return enqueue(() => keep(which));
     },
     /** ログインの小窓を開く(最初の行で呼ぶこと) */

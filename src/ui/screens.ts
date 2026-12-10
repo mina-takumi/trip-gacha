@@ -214,16 +214,35 @@ export function chooserSheet(spotName: string, count: number): string {
     </div>`;
 }
 
+export interface PassRouteView {
+  minutes: number;
+  chips: { mode: string; label: string; on: boolean; disabled: boolean }[];
+  rows: { i: number; title: string; sub: string; min: number; count: number; sel: boolean }[];
+  mapSvg: string;
+}
+
 /**
- * 閉じている間の移動を、かかった時間だけでは乗り物を1つに絞れないときに聞く。
- * options は乗り物の名前と、それを選んだときに通過になる場所の数
+ * 閉じている間の遠い移動で、通った道を選ぶ。使った乗り物を押して切り替え、合う道を一覧から選ぶ。
+ * 選んだ道に、地図の線と通過になる場所が変わる。最初は推測した道が選んである
  */
-export function passModeSheet(options: { label: string; count: number }[], minutes: number): string {
+export function passRouteSheet(v: PassRouteView): string {
+  const picked = v.rows.some((r) => r.sel);
   return `<div class="sheet-bg"></div>
-    <div class="sheet panel" role="dialog" aria-modal="true" aria-label="移動のしかたを選ぶ">
-      <h3>何で移動した?</h3>
-      <p>アプリを閉じていた${minutes}分の間の移動。選んだ乗り物で、通った駅・バス停を決めます。</p>
-      ${options.map((o, i) => `<button class="btn ${i ? 'paper' : ''}" data-act="pass-mode" data-i="${i}">${esc(o.label)}(通過 ${o.count}か所)</button>`).join('')}
+    <div class="sheet panel route-sheet" role="dialog" aria-modal="true" aria-label="通った道を選ぶ">
+      <div>
+        <h3>どの道で来た?</h3>
+        <p>アプリを閉じていた${v.minutes}分の移動。通った道を選ぶと、その道すじの駅・バス停が通過になります。</p>
+        <div class="chips" role="group" aria-label="使った乗り物">
+          ${v.chips.map((m) => `<button class="chip" data-act="pass-chip" data-m="${m.mode}" aria-pressed="${m.on}" ${m.disabled ? 'disabled' : ''}>${esc(m.label)}</button>`).join('')}
+        </div>
+      </div>
+      ${v.rows.length ? `<div class="route-map">${v.mapSvg}</div>` : ''}
+      <div class="route-list" role="radiogroup" aria-label="通った道の候補">
+        ${v.rows.length ? v.rows.map((r) => `<button class="route-row" role="radio" aria-checked="${r.sel}" data-act="pass-pick" data-i="${r.i}">
+          <b>${esc(r.title)}</b><span class="route-min">約${r.min}分</span>
+          <small>${esc(r.sub)}</small><small class="route-count">通過 ${r.count}か所</small></button>`).join('') : `<p class="route-empty">${v.chips.some((m) => m.on) ? 'この乗り物だけで行ける道は見つかりません' : '使った乗り物を選んでください'}</p>`}
+      </div>
+      <button class="btn" data-act="pass-mode" ${picked ? '' : 'disabled'}>この道で決める</button>
       <button class="btn paper" data-act="pass-mode-unknown">わからない</button>
     </div>`;
 }
@@ -651,7 +670,7 @@ const NOTES: [string, string[]][] = [
     '範囲の外で回すと、その場所の範囲を出たときの確率で引く。出たあとに歩いて確率が上がっても、その場所の確率は上がらない。',
     `同じ場所は、回してから${CONFIG.cooldownMs / 60000}分待つ。待ち時間が終わったあと、もう一度その範囲に入ると、また回せる。`,
     'アプリを閉じている間に通った駅・バス停は、次に開いたときに、前に開いていた場所との間の道すじを推測して「通過」として回せる。推測なので、通っていない場所が付いたり、通った場所が付かなかったりする。日付をまたいだ移動は推測しない。',
-    'かかった時間で乗り物が決められないときは、何で移動したかを聞く。道すじが分からないときは、どのバス停かは決めずに「通過したバス停」の回数だけ付く。',
+    '遠い移動(直線5km以上)は、通ったと思う道の候補を並べるので、合っているものを選ぶ(推測した道が先に選んである)。近い移動は聞かずに推測で決める。道すじが分からないときは、どのバス停かは決めずに「通過したバス停」の回数だけ付く。',
   ]],
   ['確率と移動距離', [
     '移動距離は、アプリを開いている間に数える。閉じている間の移動は、次に開いたときに推測した道のりを足す。',

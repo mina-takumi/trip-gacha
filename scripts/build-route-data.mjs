@@ -1,6 +1,6 @@
 // 閉じている間に通った場所を推測するためのデータを public/route/ に書き出す(npm run route:data)。
 // public/route/roads.json   … 道のつながり(交差点と、交差点どうしを結ぶ線)。歩ける道か、バスが通る道かの印つき
-// public/route/transit.json … バス路線の形と、電車の駅のつながり(停車駅の順)
+// public/route/transit.json … バス路線が通る道、電車の駅のつながりと線路の形、路線ごとの停車駅
 // 元のデータは data/source/ の道路(fetch-roads.mjs)と路線(fetch-transit.mjs)
 // 座標は 1/100000 度の整数にし、2点目からは前の点との差だけを持つ(ファイルを小さくするため)
 import { gzipSync } from 'node:zlib';
@@ -97,30 +97,41 @@ for (const e of edges) {
 const roads = { attribution: '© OpenStreetMap contributors (ODbL)', nodes: nodeFlat, edges: edgeFlat };
 
 // ---------- バス路線 ----------
-// 路線の道を順につなぐ。向きが逆の道はひっくり返す
-function chain(waysOfRoute) {
-  const list = waysOfRoute.map((w) => w.map(toInt));
-  const same = (p, q) => p[0] === q[0] && p[1] === q[1];
-  let line = [...list[0]];
-  if (list.length > 1 && !same(line[line.length - 1], list[1][0]) && !same(line[line.length - 1], list[1][list[1].length - 1])) line.reverse();
-  for (const w of list.slice(1)) {
-    const end = line[line.length - 1];
-    const part = same(end, w[w.length - 1]) ? [...w].reverse() : w;
-    line.push(...(same(end, part[0]) ? part.slice(1) : part));
-  }
-  return line;
-}
+// 路線の道は走る順に並んでいないことがあるので、つないだ1本の線にはしない。
+// 道は1回だけ持ち、路線は通る道の番号で持つ(アプリが、その路線の道だけの上で最短経路を探す)
+const diff = (pts) => pts.flatMap((p, i) => (i ? [p[0] - pts[i - 1][0], p[1] - pts[i - 1][1]] : p));
+const busWayIndex = new Map();
+const busWayPts = [];
+const busRoutes = [];
 const busSeen = new Set();
-const busLines = [];
 for (const r of read('data/source/bus_routes.json').routes) {
-  const line = simplify(chain(r.ways), 10);
-  const k = line.map((p) => p.join(',')).join(';');
-  if (line.length < 2 || busSeen.has(k)) continue;
-  busSeen.add(k);
-  const flat = [line[0][0], line[0][1]];
-  for (let i = 1; i < line.length; i++) flat.push(line[i][0] - line[i - 1][0], line[i][1] - line[i - 1][1]);
-  busLines.push(flat);
+  const ids = new Set();
+  for (const w of r.ways) {
+    const pts = w.map(toInt).filter((p, i, a) => !i || p[0] !== a[i - 1][0] || p[1] !== a[i - 1][1]);
+    if (pts.length < 2) continue;
+    const k = pts.join(';');
+    if (!busWayIndex.has(k)) { busWayIndex.set(k, busWayPts.length); busWayPts.push(pts); }
+    ids.add(busWayIndex.get(k));
+  }
+  const list = [...ids].sort((a, b) => a - b);
+  // 行きと帰りで同じ道を通る路線は1つでよい
+  if (list.length === 0 || busSeen.has(list.join())) continue;
+  busSeen.add(list.join());
+  busRoutes.push([r.name, ...list.map((x, i) => (i ? x - list[i - 1] : x))]);
 }
+// 道どうしがつながる点(端か、2回以上出てくる点)は間引かない
+const busUses = new Map();
+for (const pts of busWayPts) pts.forEach((p) => busUses.set(keyOf(p), (busUses.get(keyOf(p)) ?? 0) + 1));
+const busWays = busWayPts.map((pts) => {
+  const out = [pts[0]];
+  let start = 0;
+  for (let i = 1; i < pts.length; i++) {
+    if (i < pts.length - 1 && busUses.get(keyOf(pts[i])) < 2) continue;
+    out.push(...simplify(pts.slice(start, i + 1), 10).slice(1));
+    start = i;
+  }
+  return diff(out);
+});
 
 // ---------- 電車の駅のつながり ----------
 // 停車位置は路線ごとに別の点なので、同じ名前で300m以内のものを1つの駅にまとめる。
@@ -178,11 +189,66 @@ for (const s of [...railEdgeSet].sort((x, y) => { const [a, b] = x.split(',').ma
 }
 console.log(`駅を飛ばすつながりを ${skipped}本 消した`);
 
+// ---------- 線路の形 ----------
+// 駅どうしを、線路の上の最短経路でつなぐ。線路を取っていない範囲の外は空にする(アプリは直線で結ぶ)
+const MY = 111_320, MX = MY * Math.cos((35.62 * Math.PI) / 180);
+const toM = ([x, y]) => [(x / 1e5) * MX, (y / 1e5) * MY];
+const distM = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const trackIndex = new Map();
+const trackPts = [], trackM = [], trackAdj = [];
+const trackNode = (p) => {
+  const k = keyOf(p);
+  let i = trackIndex.get(k);
+  if (i == null) { i = trackPts.length; trackIndex.set(k, i); trackPts.push(p); trackM.push(toM(p)); trackAdj.push([]); }
+  return i;
+};
+for (const w of read('data/source/rail_tracks.json').tracks) {
+  const ids = w.line.map(toInt).map(trackNode);
+  for (let i = 1; i < ids.length; i++) {
+    const m = distM(trackM[ids[i - 1]], trackM[ids[i]]);
+    trackAdj[ids[i - 1]].push([ids[i], m]); trackAdj[ids[i]].push([ids[i - 1], m]);
+  }
+}
+// 駅の点から200m以内の線路を全部、出発・到着の候補にする(上りと下りで線路が分かれているため)
+function trackLine(from, to) {
+  const a = toM(from), b = toM(to), limit = distM(a, b) * 2 + 500;
+  const best = new Map(), via = new Map(), open = new Map(), done = new Set();
+  trackM.forEach((p, i) => { const d = distM(p, a); if (d < 200) { best.set(i, d); open.set(i, d); } });
+  let end = -1, endM = Infinity;
+  while (open.size) {
+    let u = -1, d = Infinity;
+    for (const [i, x] of open) if (x < d) { d = x; u = i; }
+    open.delete(u);
+    if (d >= endM || d > limit) break;
+    done.add(u);
+    const rest = distM(trackM[u], b);
+    if (rest < 200 && d + rest < endM) { endM = d + rest; end = u; }
+    for (const [w, m] of trackAdj[u]) if (!done.has(w) && d + m < (best.get(w) ?? Infinity)) { best.set(w, d + m); via.set(w, u); open.set(w, d + m); }
+  }
+  if (end < 0) return [];
+  const pts = [];
+  for (let u = end; u != null; u = via.get(u)) pts.push(trackPts[u]);
+  return simplify([from, ...pts.reverse(), to], 10).slice(1, -1);
+}
+const railPairs = [...railEdgeSet].map((s) => s.split(',').map(Number));
+const nodeInt = railNodes.map((n) => toInt([n.lon, n.lat]));
+const railShapes = railPairs.map(([a, b]) => diff(trackLine(nodeInt[a], nodeInt[b])));
+
+// ---------- 路線ごとの停車駅 ----------
+// 電車どうしの乗り換えを数えるため。順番は使わないので、同じ駅の組は1つにし、ほかの路線に全部含まれるものは消す
+const lineSets = [...new Set(read('data/source/rail_routes.json').routes.map((r) => [...new Set(r.stops.map(railNodeOf))].sort((a, b) => a - b).join()))]
+  .map((s) => new Set(s.split(',').map(Number))).sort((a, b) => b.size - a.size);
+const railLines = [];
+for (const s of lineSets) if (s.size >= 2 && !railLines.some((l) => [...s].every((x) => l.has(x)))) railLines.push(s);
+
 const transit = {
   attribution: '© OpenStreetMap contributors (ODbL)',
-  bus: busLines,
-  railNodes: railNodes.map((n) => [Math.round(n.lon * 1e5), Math.round(n.lat * 1e5), n.spotId]),
-  railEdges: [...railEdgeSet].flatMap((s) => s.split(',').map(Number)),
+  busWays,
+  busRoutes,
+  railNodes: railNodes.map((n) => [Math.round(n.lon * 1e5), Math.round(n.lat * 1e5), n.spotId, n.name]),
+  railEdges: railPairs.flat(),
+  railShapes,
+  railLines: railLines.map((s) => [...s].map((x, i, a) => (i ? x - a[i - 1] : x))),
 };
 
 mkdirSync(new URL('public/route/', root), { recursive: true });
@@ -191,4 +257,4 @@ for (const [name, data] of [['roads', roads], ['transit', transit]]) {
   writeFileSync(new URL(`public/route/${name}.json`, root), text);
   console.log(`public/route/${name}.json  ${(text.length / 1024).toFixed(0)}KB(圧縮後 ${(gzipSync(text).length / 1024).toFixed(0)}KB)`);
 }
-console.log(`交差点 ${nodes.length}・線 ${edges.length}・バス路線 ${busLines.length}・電車の駅 ${railNodes.length}(手元の駅と対応 ${new Set(railNodes.map((n) => n.spotId).filter(Boolean)).size}/${stationSpots.length})・駅のつながり ${railEdgeSet.size}`);
+console.log(`交差点 ${nodes.length}・線 ${edges.length}・バス路線 ${busRoutes.length}(道 ${busWays.length})・電車の駅 ${railNodes.length}(手元の駅と対応 ${new Set(railNodes.map((n) => n.spotId).filter(Boolean)).size}/${stationSpots.length})・駅のつながり ${railEdgeSet.size}(線路の形 ${railShapes.filter((s) => s.length).length})・停車駅の組 ${railLines.length}`);

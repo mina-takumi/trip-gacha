@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildNetwork, candidatesFor, choose, inferSegment, passCount, type Candidate, type RoadsData, type TransitData } from '../src/route.ts';
+import { buildNetwork, candidatesFor, choose, passCount, type Candidate, type RoadsData, type TransitData } from '../src/route.ts';
+import { inferSegment } from '../src/route-patterns.ts';
 
 // 1/100000 度の整数で、小さな作りものの町を作る。経度0.01度 ≒ 905m、緯度0.01度 ≒ 1113m
 const LON0 = 13930000, LAT0 = 3565000;
@@ -21,9 +22,9 @@ function roadsOf(points: [number, number][], ways: [number, number, number][]): 
 const roads = roadsOf([[0, 0], [1000, 0], [2000, 0], [3000, 0]], [[0, 1, 3], [1, 2, 3], [2, 3, 1]]);
 // 電車: 道から北へ 0.01度(約1.1km)離れた所を東西に走る。真ん中の駅だけ手元の駅
 const transit: TransitData = {
-  bus: [],
-  railNodes: [[LON0, LAT0 + 1000, ''], [LON0 + 1000, LAT0 + 1000, 'st-mid'], [LON0 + 2000, LAT0 + 1000, '']],
-  railEdges: [0, 1, 1, 2],
+  busWays: [], busRoutes: [],
+  railNodes: [[LON0, LAT0 + 1000, '', 'a'], [LON0 + 1000, LAT0 + 1000, 'st-mid', 'b'], [LON0 + 2000, LAT0 + 1000, '', 'c']],
+  railEdges: [0, 1, 1, 2], railShapes: [[], []], railLines: [[0, 1, 1]],
 };
 const spots = [
   { id: 'bus-near', ...at(500, 100) }, // 道から約110m
@@ -64,26 +65,26 @@ const cand = (mode: Candidate['mode'], fastestMin: number, typicalMin: number, i
   mode, lengthM: 1000, fastestMs: fastestMin * MIN, typicalMs: typicalMin * MIN, line: [], passes: ids.map((spotId, i) => ({ spotId, alongM: i * 100 })),
 });
 
-test('かかった時間に合う候補が1つなら、それを使う', () => {
+test('近い移動は聞かずに、かかった時間にいちばん近い候補を使う', () => {
   const walk = cand('walk', 10, 20, ['a', 'b']), train = cand('train', 3, 15, ['x', 'y']);
-  // 20分: 歩き(10分〜40分)も電車(3.3分〜32.5分)も合うが、通過が違うので聞く
-  assert.equal(choose([walk, train], 20 * MIN, 0).kind, 'ask');
+  // 20分: 歩き(10分〜40分)も電車(3.3分〜32.5分)も合うが、歩きのふつうの時間がちょうど20分
+  const near = choose([walk, train], 20 * MIN, 0);
+  assert.equal(near.kind === 'route' && near.candidate.mode, 'walk');
   // 5分: 歩きでは間に合わず、電車だけ
   const r = choose([walk, train], 5 * MIN, 0);
   assert.equal(r.kind === 'route' && r.candidate.mode, 'train');
 });
 
-test('通過する場所がほとんど同じなら、聞かずに先の候補を使う', () => {
+test('通過する場所がほとんど同じなら、先の候補を使う', () => {
   const walk = cand('walk', 10, 20, ['a', 'b', 'c', 'd', 'e']), bus = cand('bus', 3, 20, ['a', 'b', 'c', 'd', 'e']);
   const r = choose([walk, bus], 20 * MIN, 0);
   assert.equal(r.kind === 'route' && r.candidate.mode, 'walk');
 });
 
-test('長く止まっていた区間(どの候補にも合わない)は聞く。どの候補でも間に合わなければ何も付けない', () => {
+test('長く止まっていた区間(どの候補にも合わない)も、間に合う候補から近いものを使う。どの候補でも間に合わなければ何も付けない', () => {
   const walk = cand('walk', 10, 20, ['a']), train = cand('train', 3, 15, ['x']);
   const r = choose([walk, train], 300 * MIN, 0);
-  assert.equal(r.kind, 'ask');
-  assert.equal(r.kind === 'ask' && r.options.length, 2);
+  assert.equal(r.kind === 'route' && r.candidate.mode, 'walk');
   assert.equal(choose([walk, train], 2 * MIN, 5).kind, 'none');
 });
 

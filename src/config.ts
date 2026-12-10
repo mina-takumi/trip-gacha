@@ -75,7 +75,23 @@ export const CONFIG = {
   passWalkMaxKmh: 8,
   passBusMaxKmh: 40,
   passTrainMaxKmh: 90,
-  /** 選べる候補が2つ以上でも、通過する場所がこの割合以上同じなら聞かずに歩きに近いほうを使う */
+  passBikeKmh: 15,
+  passBikeMaxKmh: 25,
+  passCarKmh: 25,
+  passCarMaxKmh: 50,
+  /** 電車どうしの乗り換え1回にかかる時間 */
+  passTransferMs: 10 * 60 * 1000,
+  /** 直線でこれ以上の移動は、経路を選ぶ画面を出す。これより近ければ聞かずに決める */
+  passAskMinM: 5000,
+  /** 選ぶ画面に並べる経路の数 */
+  passOptionMax: 5,
+  /** 出発地・到着地がこの距離以内の駅は「駅にいる」とみなす。その駅から電車で行くほうが早い所へ、バスで行く経路は出さない */
+  passAtStationM: 800,
+  /** バスの乗る所から降りる所までの道のりが、その直線距離の何倍(+500m)を超えるときは、その乗り方を候補にしない(走る向きを区別しないので、路線を大きく回らないと着けない所を除く) */
+  passBusDetour: 2.5,
+  /** 近い移動を聞かずに決めるとき、歩き以外の候補は時間の近さにこの分だけ不利に数える(近い所は歩くことが多いため) */
+  passAutoPenaltyMs: 5 * 60 * 1000,
+  /** 選べる候補が2つ以上でも、通過する場所がこの割合以上同じなら、同じ経路とみなす */
   passSameRatio: 0.8,
   /** かかった時間が「(ふつうの時間 − passFitSlackMs) ÷ passFitFactor」から「ふつうの時間 × passFitFactor + passFitSlackMs」までなら、その候補に合う */
   passFitFactor: 1.5,

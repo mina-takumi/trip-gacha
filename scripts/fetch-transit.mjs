@@ -1,4 +1,4 @@
-// バス路線と電車の路線(停車駅の順番つき)を OpenStreetMap から取り、data/source/ に保存する。
+// バス路線と電車の路線(停車駅の順番つき)と線路の形を OpenStreetMap から取り、data/source/ に保存する。
 // 閉じている間に通った場所を推測するデータ(build-route-data.mjs)が使う。
 // 通信するのはこのスクリプトだけ。取り直すときだけ実行する(npm run route:fetch)
 import { writeFileSync } from 'node:fs';
@@ -18,7 +18,7 @@ async function overpass(query) {
 const fetched = new Date().toISOString().slice(0, 10);
 const attribution = '© OpenStreetMap contributors (ODbL)';
 
-// バス: 路線ごとに、通る道の線をつないだ形。道の向きは路線の順に並べ直さず、build-route-data.mjs がつなぐ
+// バス: 路線ごとに、通る道の線をつないだ形。道は走る順に並んでいないことがあるので、build-route-data.mjs は並び順を使わない
 const bus = await overpass(`[out:json][timeout:180];relation["route"="bus"](${BBOX});out geom;`);
 const busRoutes = bus.map((r) => ({
   id: r.id,
@@ -39,3 +39,9 @@ const railRoutes = rail.filter((e) => e.type === 'relation').map((r) => ({
 })).filter((r) => r.stops.length >= 2);
 writeFileSync(new URL('../data/source/rail_routes.json', import.meta.url), JSON.stringify({ attribution, fetched, bbox: BBOX, routes: railRoutes }) + '\n');
 console.log(`電車の路線 ${railRoutes.length}本`);
+
+// 線路の形。車庫などの側線(service の付くもの)は除く
+const track = await overpass(`[out:json][timeout:180];way["railway"~"^(rail|light_rail|subway|monorail|funicular)$"][!"service"](${BBOX});out tags geom;`);
+const tracks = track.map((w) => ({ name: w.tags.name ?? '', kind: w.tags.railway, line: w.geometry.map((p) => [+p.lon.toFixed(5), +p.lat.toFixed(5)]) }));
+writeFileSync(new URL('../data/source/rail_tracks.json', import.meta.url), JSON.stringify({ attribution, fetched, bbox: BBOX, tracks }) + '\n');
+console.log(`線路 ${tracks.length}本`);

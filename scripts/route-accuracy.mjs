@@ -1,8 +1,10 @@
 // 閉じている間の通過の正確さを測る(npm run route:check)。アプリの推測(src/route.ts)をそのまま使う。
 // 本当に通った道は、道ごとの長さにランダムな倍率(0.6〜1.4)を掛けたうえでの最短経路で作る(人はいつも最短の道を通らないため)。
-// 本当に通った場所 = その道から200m以内。乗り物を聞かれたら、本当の乗り物を答えたことにする。電車は測っていない
+// 本当に通った場所 = その道から200m以内。通った道を聞かれたら、本当の乗り物の道を選んだことにする(バスの道は大きな道なので、乗り物が車の経路で測る)。電車は測っていない
+// 直線5km未満は聞かずに決めるので、そのまま測る
 import { readFileSync } from 'node:fs';
-import { buildNetwork, inferSegment } from '../src/route.ts';
+import { buildNetwork } from '../src/route.ts';
+import { inferSegment } from '../src/route-patterns.ts';
 
 const root = new URL('../', import.meta.url);
 const read = (p) => JSON.parse(readFileSync(new URL(p, root), 'utf8'));
@@ -76,7 +78,7 @@ function run(label, mode, mask, minM, maxM, msFor) {
     const r = inferSegment(net, { ...ll(net.nx[s], net.ny[s]), t: T0 }, { ...ll(net.nx[t], net.ny[t]), t: T0 + msFor(tp.len) });
     let cand = null;
     if (r.kind === 'route') cand = r.candidate;
-    else if (r.kind === 'ask') { asked++; cand = r.options.find((c) => c.mode === mode) ?? r.options[0]; }
+    else if (r.kind === 'ask') { asked++; cand = r.options.find((c) => c.modes.join() === (mode === 'bus' ? 'car' : mode)) ?? r.options[0]; }
     else if (r.kind === 'count') counted++;
     else nothing++;
     for (const p of cand?.passes ?? []) { given++; if (truth.has(p.spotId)) hit++; }
@@ -88,4 +90,5 @@ function run(label, mode, mask, minM, maxM, msFor) {
 const WALK = 1, BUS = 2;
 // 歩きは時速4.5km、バスは時速18km+待ち5分で移動したことにする
 run('歩き 1〜3km', 'walk', WALK, 1000, 3000, (m) => (m / 4500) * 3_600_000);
-run('バス 3〜8km', 'bus', BUS, 3000, 8000, (m) => (m / 18000) * 3_600_000 + 5 * 60_000);
+run('バス(近い) 1.5〜5km', 'bus', BUS, 1500, 5000, (m) => (m / 18000) * 3_600_000 + 5 * 60_000);
+run('バス(遠い・聞く) 5〜8km', 'bus', BUS, 5000, 8000, (m) => (m / 18000) * 3_600_000 + 5 * 60_000);

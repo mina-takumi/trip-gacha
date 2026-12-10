@@ -15,7 +15,9 @@ import {
   applyBusPassSpin, applyPassCount, applyPassRoute, applyShardSpin, applySpins, busPassToday, canShardSpin, cooldownRemainingMs, exportJson, hasTicket, isPassSegment, load, markVisited, parseSave, save, spinDistanceM, storageAvailable,
   type PassSegment, type SaveData, type Spin, type SpinResult, CLOUD_ASK_KEY,
 } from './store.ts';
-import { buildNetwork, inferSegment, passCount, PASS_MODE_LABEL, type Candidate, type Inference, type LatLon, type Network } from './route.ts';
+import { buildNetwork, passCount, PASS_MODE_LABEL, type Inference, type LatLon, type Network, type PassMode, type Pattern } from './route.ts';
+import { inferSegment, listPatterns } from './route-patterns.ts';
+import { loadBaseRoads, routeMapSvg, type BaseRoads } from './ui/route-map.ts';
 import { browserLocation, type GpsMode, type LocationSource } from './location.ts';
 import { exportOnWeb, isShareCanceled } from './export-file.ts';
 import { createMapView, type MapRanges, type MapView } from './ui/map.ts';
@@ -30,7 +32,7 @@ import { cloudEnabled, openFirebase, POLICY_URL } from './cloud.ts';
 import { isPristine } from './cloud-merge.ts';
 import { createCloudSync, type CloudSync } from './cloud-sync.ts';
 import {
-  busDetailScreen, chooserSheet, cloudChoiceSheet, cloudDeleteSheet, cloudNewAccountSheet, cloudLoginSheet, detailScreen, diaryScreen, friendConfirmSheet, friendScanSheet, friendShowSheet, passModeSheet, progressSheet, shardInfoSheet, howtoSheet, walkShardsSheet, shardSpinSheet, mainScreen, multiResultScreen, notesScreen, resultScreen, secretDetailScreen, settingsScreen, tabbar, zukanScreen,
+  busDetailScreen, chooserSheet, cloudChoiceSheet, cloudDeleteSheet, cloudNewAccountSheet, cloudLoginSheet, detailScreen, diaryScreen, friendConfirmSheet, friendScanSheet, friendShowSheet, passRouteSheet, progressSheet, shardInfoSheet, howtoSheet, walkShardsSheet, shardSpinSheet, mainScreen, multiResultScreen, notesScreen, resultScreen, secretDetailScreen, settingsScreen, tabbar, zukanScreen,
   type CloudView, type RecordSummary, type Folds, type GeoStatus, type NearSpot, type SecretFace, type Tab, type ZukanTab,
 } from './ui/screens.ts';
 
@@ -98,8 +100,8 @@ const state = {
   showNotes: false,
   pendingImport: null as { data: SaveData; fileName: string } | null,
   toast: null as string | null,
-  /** 閉じている間の移動で、乗り物を聞いている区間と、その候補 */
-  passAsk: null as { seg: PassSegment; options: Candidate[] } | null,
+  /** 閉じている間の遠い移動で、通った道を聞いている区間。options は候補、on は使ったとする乗り物、sel は選んでいる候補(options の番号。無ければ -1) */
+  passAsk: null as { seg: PassSegment; options: Pattern[]; on: Set<PassMode>; sel: number } | null,
 };
 
 // ベータ版だけ: 推測した道すじを地図に描く(確かめ用)。描くかどうかと、今日の道すじは記録とは別に置く
@@ -407,7 +409,7 @@ function render(): void {
     : state.friendShow ? friendShowSheet(myQrSvg())
     : state.friendConfirm ? friendConfirmSheet(friendCandidates(state.save).length)
     : detail ? progressSheet(detail)
-    : ask ? passModeSheet(ask.options.map((c) => ({ label: PASS_MODE_LABEL[c.mode], count: c.passes.length })), Math.round((ask.seg.to.t - ask.seg.from.t) / 60000))
+    : ask ? passRouteSheet(passRouteView(ask))
     : state.chooser ? chooserSheet(spotById.get(state.chooser.spotId)!.name, state.chooser.count)
     : state.shardSpot ? shardSpinSheet(spotById.get(state.shardSpot)!.name, state.save.shards)
     : state.shardInfo ? shardInfoSheet()
@@ -415,7 +417,10 @@ function render(): void {
     : state.walkOffer ? walkShardsSheet(state.walkOffer.items, state.walkOffer.shards, localDate(Date.now())) : '';
   // 中身が同じなら描き直さない(測位のたびに作り直すと、押している途中のボタンが消える)
   if (sheet !== lastSheet) {
+    const listTop = sheetEl.querySelector('.route-list')?.scrollTop ?? 0;
     sheetEl.innerHTML = sheet;
+    const list = sheetEl.querySelector('.route-list');
+    if (list) list.scrollTop = listTop;
     lastSheet = sheet;
   }
 }
@@ -668,7 +673,9 @@ app.addEventListener('click', (e) => {
     case 'close-notes': state.showNotes = false; window.scrollTo(0, 0); break;
     case 'spin': spin(el.dataset.spot!); return;
     case 'spin-pass': spinBusPass(); return;
-    case 'pass-mode': answerPassMode(Number(el.dataset.i)); return;
+    case 'pass-mode': if (state.passAsk && state.passAsk.sel >= 0) answerPassMode(state.passAsk.sel); return;
+    case 'pass-chip': togglePassChip(el.dataset.m as PassMode); return;
+    case 'pass-pick': if (state.passAsk) { state.passAsk.sel = Number(el.dataset.i); render(); } return;
     case 'pass-mode-unknown': answerPassMode(null); return;
     case 'toggle-pass-lines':
       drawPassLines = !drawPassLines;
@@ -927,12 +934,48 @@ function resolveSegment(seg: PassSegment, r: Inference): void {
   if (message) showToast(message);
 }
 
-/** 乗り物を聞いたときの答え。null は「わからない」(どのバス停かは決めずに回数だけ) */
+// 通った道を選ぶ画面
+const PASS_CHIPS: PassMode[] = ['train', 'bus', 'bike', 'car', 'walk'];
+let baseRoads: BaseRoads | null = null;
+
+function passElapsed(ask: NonNullable<typeof state.passAsk>): number {
+  return ask.seg.to.t - ask.seg.from.t;
+}
+
+function passRouteView(ask: NonNullable<typeof state.passAsk>) {
+  const list = listPatterns(ask.options, ask.on, passElapsed(ask));
+  const sel = list.find((p) => p === ask.options[ask.sel]) ?? null;
+  return {
+    minutes: Math.round(passElapsed(ask) / 60000),
+    chips: PASS_CHIPS.map((mode) => ({ mode, label: PASS_MODE_LABEL[mode], on: ask.on.has(mode), disabled: !ask.options.some((p) => p.modes.includes(mode)) })),
+    rows: list.map((p) => ({ i: ask.options.indexOf(p), title: p.title, sub: p.sub, min: Math.round(p.typicalMs / 60000), count: p.passes.length, sel: p === sel })),
+    mapSvg: routeMapSvg(list, sel, ask.seg.from, ask.seg.to, baseRoads),
+  };
+}
+
+function togglePassChip(mode: PassMode): void {
+  const ask = state.passAsk;
+  if (!ask) return;
+  if (!ask.on.delete(mode)) ask.on.add(mode);
+  const list = listPatterns(ask.options, ask.on, passElapsed(ask));
+  if (!list.includes(ask.options[ask.sel])) ask.sel = list.length ? ask.options.indexOf(list[0]) : -1;
+  render();
+}
+
+/** 通った道を聞く。最初は、いちばんありそうな道の乗り物と道を選んである */
+function askPassRoute(seg: PassSegment, options: Pattern[]): void {
+  const on = new Set(options[0].modes);
+  const first = listPatterns(options, on, seg.to.t - seg.from.t)[0];
+  state.passAsk = { seg, options, on, sel: first ? options.indexOf(first) : 0 };
+  void loadBaseRoads().then((roads) => { baseRoads = roads; render(); });
+}
+
+/** 通った道を聞いたときの答え。null は「わからない」(どのバス停かは決めずに回数だけ) */
 function answerPassMode(i: number | null): void {
   const ask = state.passAsk;
   if (!ask) return;
   state.passAsk = null;
-  const c = i == null ? null : ask.options[i];
+  const c = i == null || i < 0 ? null : ask.options[i];
   const count = passCount(ask.seg.from, ask.seg.to);
   resolveSegment(ask.seg, c ? { kind: 'route', candidate: c } : count > 0 ? { kind: 'count', count } : { kind: 'none' });
   render();
@@ -955,8 +998,8 @@ async function processPending(): Promise<void> {
     while (state.save.pending.length > 0 && !state.passAsk) {
       const seg = state.save.pending[0];
       const r = inferSegment(net, seg.from, seg.to);
-      passLog(`推測の結果: ${r.kind === 'route' ? `${PASS_MODE_LABEL[r.candidate.mode]}・${r.candidate.passes.length}か所` : r.kind === 'ask' ? '乗り物を聞く' : r.kind === 'count' ? `バス停の回数 ${r.count}回` : '何も付けない'}`);
-      if (r.kind === 'ask') state.passAsk = { seg, options: r.options };
+      passLog(`推測の結果: ${r.kind === 'route' ? `${PASS_MODE_LABEL[r.candidate.mode]}・${r.candidate.passes.length}か所` : r.kind === 'ask' ? `通った道を聞く(候補${r.options.length}つ)` : r.kind === 'count' ? `バス停の回数 ${r.count}回` : '何も付けない'}`);
+      if (r.kind === 'ask') askPassRoute(seg, r.options);
       else resolveSegment(seg, r);
     }
   } catch (e) {

@@ -50,3 +50,11 @@
 
 - © OpenStreetMap contributors
 - ライセンス: Open Database License (ODbL)
+
+## 線路の形(電車の道すじ)
+
+`rail_tracks.json` は OpenStreetMap の線路(`railway` が rail / light_rail / subway / monorail / funicular のうち、車庫などの側線 `service` の付くものを除く)を Overpass API から取得したもの(2026-12-10、八王子市と周りの3市が入る四角、約1,000本)。
+取り直すときは `npm run route:fetch`(バス路線・電車の路線も一緒に取り直す)。`npm run route:data` が駅のつながりごとの線路の形を作る。
+
+- © OpenStreetMap contributors
+- ライセンス: Open Database License (ODbL)

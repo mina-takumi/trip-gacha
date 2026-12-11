@@ -91,6 +91,8 @@ export const CONFIG = {
   passBusDetour: 2.5,
   /** 近い移動を聞かずに決めるとき、歩き以外の候補は時間の近さにこの分だけ不利に数える(近い所は歩くことが多いため) */
   passAutoPenaltyMs: 5 * 60 * 1000,
+  /** 聞かずに決める候補の1位と2位の差がこれ未満で、通る場所が違うときは聞く(数分の違いで結果が変わるため) */
+  passCloseCallMs: 5 * 60 * 1000,
   /** 選べる候補が2つ以上でも、通過する場所がこの割合以上同じなら、同じ経路とみなす */
   passSameRatio: 0.8,
   /** かかった時間が「(ふつうの時間 − passFitSlackMs) ÷ passFitFactor」から「ふつうの時間 × passFitFactor + passFitSlackMs」までなら、その候補に合う */

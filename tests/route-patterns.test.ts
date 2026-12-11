@@ -64,8 +64,9 @@ test('選んだ乗り物だけで行ける道に絞る。1つも無い乗り物�
   assert.equal(listPatterns(r.options, new Set<PassMode>(), 35 * MIN).length, 0);
 });
 
-test('近い移動(直線5km未満)は聞かない。遠い移動でも、間に合わなければ何も付けない', () => {
-  assert.notEqual(inferSegment(net, { ...spot('八王子'), t: 0 }, { ...spot('西八王子'), t: 20 * MIN }).kind, 'ask');
+test('近い移動(直線5km未満)は、差がはっきりしていれば聞かない。遠い移動でも、間に合わなければ何も付けない', () => {
+  assert.equal(inferSegment(net, { ...spot('八王子'), t: 0 }, { ...spot('西八王子'), t: 10 * MIN }).kind, 'route');
+  assert.equal(inferSegment(net, { ...spot('八王子'), t: 0 }, { ...spot('西八王子'), t: 23 * MIN }).kind, 'route');
   assert.equal(inferSegment(net, { ...spot('豊田'), t: 0 }, { ...spot('東京工科大学前'), t: 5 * MIN }).kind, 'none');
 });
 
@@ -78,5 +79,36 @@ test('電車に乗って降りた駅から、さらにバスに乗る経路(駅�
     const last = p.stops[p.stops.length - 1];
     const d = Math.hypot((last.lat - to.lat) * 111320, (last.lon - to.lon) * 111320 * Math.cos(35.62 * Math.PI / 180));
     assert.ok(!(p.sub.startsWith('電車') && d < 800), p.title);
+  }
+});
+
+test('近い移動でも、いちばん速い候補よりずっと長く閉じていたら聞く(待ち・寄り道で時間では決められない)', () => {
+  const from = { ...spot('豊田'), t: 0 }, to = spot('八王子');
+  assert.equal(inferSegment(net, from, { ...to, t: 15 * MIN }).kind, 'route');
+  for (const min of [60, 120, 300]) {
+    const r = inferSegment(net, from, { ...to, t: min * MIN });
+    assert.equal(r.kind, 'ask', `${min}分`);
+    if (r.kind === 'ask') assert.ok(r.options.some((p) => p.modes.includes('train')), `${min}分に電車の候補がある`);
+  }
+});
+
+test('長く閉じていたら、最初の推測は待った分だけ遅い乗り物に寄らず、電車・バスの早いものになる', () => {
+  for (const min of [125, 150, 300]) {
+    const r = inferSegment(net, { ...spot('豊田'), t: 0 }, { ...spot('東京工科大学前'), t: min * MIN });
+    assert.equal(r.kind, 'ask');
+    if (r.kind !== 'ask') return;
+    assert.equal(r.options[0].modes.join(), 'train,bus', `${min}分の先頭`);
+    assert.ok(listPatterns(r.options, ALL, min * MIN).some((p) => p.modes.join() === 'train,bus'));
+  }
+});
+
+test('近い移動でも、候補の差が5分未満で通る場所が違うときは聞く(数分の違いで結果が変わるため)', () => {
+  // 八王子 → 西八王子は、16〜20分に電車とバスの境目がある
+  for (const min of [17, 19]) assert.equal(inferSegment(net, { ...spot('八王子'), t: 0 }, { ...spot('西八王子'), t: min * MIN }).kind, 'ask', `${min}分`);
+});
+
+test('近い移動で長く閉じていても、候補の通る場所がほぼ同じなら聞かない(選んでも変わらないため)', () => {
+  for (const min of [45, 90, 180]) {
+    assert.equal(inferSegment(net, { ...spot('片倉台'), t: 0 }, { ...spot('とりよせ公園'), t: min * MIN }).kind, 'route', `${min}分`);
   }
 });

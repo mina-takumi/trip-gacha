@@ -1,6 +1,6 @@
 import { CONFIG } from './config.ts';
 import {
-  bigRoad, busRides, plausibleRide, candidatesFor, choose, dist, fits, Heap, lineLength, msFor, nearestNode, nearestOnBus, passCount, passesAlong, passesOf,
+  bigRoad, busRides, plausibleRide, candidatesFor, choose, dist, fits, shouldAsk, Heap, lineLength, msFor, nearestNode, nearestOnBus, passCount, passesAlong, passesOf,
   sameRatio, shortestRoad, toLatLon, toP, WALK, walkCandidate,
   type Inference, type LatLon, type Network, type P, type Pass, type PassMode, type Pattern,
 } from './route.ts';
@@ -180,8 +180,22 @@ function transitPatterns(net: Network, A: P, B: P, elapsedMs: number): Pattern[]
   return out;
 }
 
-/** 時間に合うものをかかった時間に近い順に、その後に合わないものを早い順に並べる(長く止まっていたときに、遅い経路を先にしないため) */
-function byTime<T extends { typicalMs: number }>(list: T[], elapsedMs: number): T[] {
+/**
+ * 長く閉じていた(待ち・寄り道・滞在が入っていそうな)か。電車・バスの経路のうち最も早いものの
+ * ふつうの時間 × passFitFactor + passFitSlackMs を超えたとき。この場合、時間は「どの経路か」を決める手がかりにならない
+ */
+function longGap(list: { typicalMs: number; modes?: PassMode[] }[], elapsedMs: number): boolean {
+  const transit = list.filter((c) => c.modes?.some((m) => m === 'train' || m === 'bus'));
+  const quickest = Math.min(...(transit.length ? transit : list).map((c) => c.typicalMs));
+  return Number.isFinite(quickest) && elapsedMs > quickest * CONFIG.passFitFactor + CONFIG.passFitSlackMs;
+}
+
+/**
+ * 時間に合うものをかかった時間に近い順に、その後に合わないものを早い順に並べる(長く止まっていたときに、遅い経路を先にしないため)。
+ * 長く閉じていたときは、近さで選ぶと待った分だけ遅い乗り物に寄ってしまうので、早い順にする
+ */
+function byTime<T extends { typicalMs: number; modes?: PassMode[] }>(list: T[], elapsedMs: number): T[] {
+  if (longGap(list, elapsedMs)) return [...list].sort((a, b) => a.typicalMs - b.typicalMs);
   const off = (c: T) => Math.abs(c.typicalMs - elapsedMs);
   return [...list.filter((c) => fits(c, elapsedMs)).sort((a, b) => off(a) - off(b)), ...list.filter((c) => !fits(c, elapsedMs)).sort((a, b) => a.typicalMs - b.typicalMs)];
 }
@@ -199,8 +213,10 @@ export function patternsFor(net: Network, from: LatLon, to: LatLon, elapsedMs: n
   const car = bigRoad(net, A, B);
   if (car) out.push(makePattern([{ mode: 'car', line: car.lines[0], m: car.walkM + car.rideM }], ['car'], 0, passesOf(net, car.lines), [], '車で', '大きな道のいちばん短い道'));
   // 遠い移動は電車・バスが多いので、時間に合うものの中では電車・バスを先にする(車や自転車も同じくらい合うことが多く、時間だけでは決まらない)
-  const all = byTime([...out, ...transitPatterns(net, A, B, elapsedMs)], elapsedMs);
-  const rank = (p: Pattern) => (fits(p, elapsedMs) ? 0 : 2) + (p.modes.includes('train') || p.modes.includes('bus') ? 0 : 1);
+  const joined = [...out, ...transitPatterns(net, A, B, elapsedMs)];
+  const long = longGap(joined, elapsedMs);
+  const all = byTime(joined, elapsedMs);
+  const rank = (p: Pattern) => (long || fits(p, elapsedMs) ? 0 : 2) + (p.modes.includes('train') || p.modes.includes('bus') ? 0 : 1);
   return all.sort((a, b) => rank(a) - rank(b));
 }
 
@@ -211,7 +227,7 @@ export function patternsFor(net: Network, from: LatLon, to: LatLon, elapsedMs: n
  */
 export function listPatterns(options: Pattern[], on: ReadonlySet<PassMode>, elapsedMs: number): Pattern[] {
   const usable = options.filter((p) => p.modes.every((m) => on.has(m)));
-  const fit = usable.filter((p) => fits(p, elapsedMs));
+  const fit = longGap(usable, elapsedMs) ? usable : usable.filter((p) => fits(p, elapsedMs));
   const seen = new Set<string>();
   const first = fit.filter((p) => !seen.has(p.modes.join()) && seen.add(p.modes.join()));
   for (const m of on) {
@@ -224,7 +240,11 @@ export function listPatterns(options: Pattern[], on: ReadonlySet<PassMode>, elap
 
 export function inferSegment(net: Network, from: LatLon & { t: number }, to: LatLon & { t: number }): Inference {
   const elapsedMs = to.t - from.t, count = passCount(from, to);
-  if (dist(toP(from.lat, from.lon), toP(to.lat, to.lon)) < CONFIG.passAskMinM) return choose(candidatesFor(net, from, to), elapsedMs, count);
+  if (dist(toP(from.lat, from.lon), toP(to.lat, to.lon)) < CONFIG.passAskMinM) {
+    // 近い移動は、聞く理由があるときだけ聞く(shouldAsk)
+    const cands = candidatesFor(net, from, to);
+    if (!shouldAsk(cands, elapsedMs)) return choose(cands, elapsedMs, count);
+  }
   const all = patternsFor(net, from, to, elapsedMs);
   if (all.length === 0) return count > 0 ? { kind: 'count', count } : { kind: 'none' };
   const options = all.filter((p) => p.fastestMs <= elapsedMs);

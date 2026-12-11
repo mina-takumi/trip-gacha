@@ -529,6 +529,27 @@ export const fits = (c: { typicalMs: number }, elapsedMs: number): boolean =>
   elapsedMs <= c.typicalMs * CONFIG.passFitFactor + CONFIG.passFitSlackMs && elapsedMs >= (c.typicalMs - CONFIG.passFitSlackMs) / CONFIG.passFitFactor;
 
 /**
+ * 近い移動(直線 passAskMinM 未満)でも聞くか。通る場所がほぼ同じ候補しか無ければ聞かない(選んでも変わらないため)。
+ * 聞くのは次の2つ。
+ * - 電車・バスのいちばん早い候補のふつうの時間 × passFitFactor + passFitSlackMs を超えて閉じていた(待ち・寄り道で時間では決められない)
+ * - 候補の1位と2位の差が passCloseCallMs 未満(時間が数分違うだけで別の乗り物になる)
+ */
+export function shouldAsk(cands: Candidate[], elapsedMs: number): boolean {
+  const possible = cands.filter((c) => c.fastestMs <= elapsedMs);
+  if (possible.length < 2) return false;
+  const rides = possible.filter((c) => c.mode !== 'walk');
+  const quickest = Math.min(...(rides.length ? rides : possible).map((c) => c.typicalMs));
+  const long = elapsedMs > quickest * CONFIG.passFitFactor + CONFIG.passFitSlackMs;
+  const fit = possible.filter((c) => fits(c, elapsedMs));
+  const options = long || !fit.length ? possible : fit;
+  if (options.length < 2 || options.every((c) => sameRatio(c, options[0]) >= CONFIG.passSameRatio)) return false;
+  if (long) return true;
+  const off = (c: Candidate) => Math.abs(c.typicalMs - elapsedMs) + (c.mode === 'walk' ? 0 : CONFIG.passAutoPenaltyMs);
+  const [best, second] = options.map(off).sort((x, y) => x - y);
+  return second - best < CONFIG.passCloseCallMs;
+}
+
+/**
  * 近い移動(直線 passAskMinM 未満)を、聞かずに決める。どの候補でも時間が足りなければ何も付けない。
  * かかった時間に合う候補のうち、ふつうにかかる時間がいちばん近いもの(合う候補が無ければ、間に合う候補から)。
  * ただし通過する場所がどれもほとんど同じなら、先のもの(歩き → バス → 電車の順)を使う

@@ -62,7 +62,9 @@ test('書き出して、端末の記録を消して、読み込むと元に戻�
   storage.removeItem('trip-gacha:save');
   assert.deepEqual(load(storage), emptySave());
   save(storage, parseSave(file));
-  assert.deepEqual(load(storage), data);
+  // 座標(ならした現在地・距離の起点)は書き出しに入らない。それ以外は元に戻る
+  assert.deepEqual(load(storage), { ...data, walk: { ...data.walk, smooth: null, anchor: null } });
+  assert.ok(!file.includes('35.6'));
 });
 
 test('壊れたファイルは理由つきで断る', () => {

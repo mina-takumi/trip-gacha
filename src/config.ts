@@ -93,6 +93,11 @@ export const CONFIG = {
   passAutoPenaltyMs: 5 * 60 * 1000,
   /** 聞かずに決める候補の1位と2位の差がこれ未満で、通る場所が違うときは聞く(数分の違いで結果が変わるため) */
   passCloseCallMs: 5 * 60 * 1000,
+  /** いつもの道: 近くの駅・バス停とみなす距離(m)、聞かずに決めるのに要る点数(選び直した答え1・そのまま決めた答え0.5)、覚える組の数の上限、自動で決めた何回ごとに聞き直すか */
+  usualNearM: 500,
+  usualMinCount: 3,
+  usualMax: 30,
+  usualRecheckEvery: 5,
   /** 選べる候補が2つ以上でも、通過する場所がこの割合以上同じなら、同じ経路とみなす */
   passSameRatio: 0.8,
   /** かかった時間が「(ふつうの時間 − passFitSlackMs) ÷ passFitFactor」から「ふつうの時間 × passFitFactor + passFitSlackMs」までなら、その候補に合う */

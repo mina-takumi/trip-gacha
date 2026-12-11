@@ -4,6 +4,7 @@ import { emptyWalk, localDate, type WalkState } from './walk.ts';
 import { emptyWalkShards, parseWalkShards, type WalkShardsState } from './walk-shards.ts';
 import { stationItemId } from './gacha.ts';
 import { haversineDistanceM } from './geofence.ts';
+import { emptyUsual, parseUsual, type UsualRoutes } from './usual-routes.ts';
 import { addDiary, parseDiary, parseNotes, pruneNotes, type DiaryEntry, type DiaryNotes } from './diary.ts';
 
 export const SCHEMA_VERSION = 1;
@@ -46,6 +47,8 @@ export interface SaveData {
   friendCards: Record<string, number>;
   /** 15kmを超えた移動でもらえるかけらの、配った記録。端末だけで使う(0.15.0 で追加。古い記録には無い) */
   walkShards: WalkShardsState;
+  /** いつもの道。座標は持たず、端末の中だけで使う(クラウド・書き出しには入れない) */
+  usualRoutes: UsualRoutes;
 }
 
 export interface LastFix { lat: number; lon: number; t: number; distanceM: number }
@@ -61,7 +64,7 @@ export interface StorageLike {
 export const emptySave = (): SaveData => ({
   schemaVersion: SCHEMA_VERSION, collection: {}, spots: {}, visitedAt: {}, visitedDistanceM: {}, shards: 0, totalSpins: 0, walk: emptyWalk(),
   lastFix: null, passedAt: {}, busPass: { date: '', count: 0 }, pending: [], diary: [], diaryNotes: {}, rewards: {},
-  friendQueue: [], friendWeek: '', friendCards: {}, walkShards: emptyWalkShards(),
+  friendQueue: [], friendWeek: '', friendCards: {}, walkShards: emptyWalkShards(), usualRoutes: emptyUsual(),
 });
 
 /** 端末に保存できるか(プライベートブラウズなどで使えないことがある) */
@@ -90,7 +93,13 @@ export function save(storage: StorageLike, data: SaveData): void {
   storage.setItem(KEY, JSON.stringify(data));
 }
 
-export const exportJson = (data: SaveData): string => JSON.stringify(data, null, 1);
+/**
+ * 書き出し・サーバー用の文字。友達やSNSに渡るおそれがあるので、位置の座標(最後にいた位置・閉じている間の区間・ならした現在地)と、
+ * 端末の中だけのいつもの道は入れない。今日の移動距離やかけらを配った記録は入れる(読み込むときは、この端末のものを残す)
+ */
+export const exportJson = (data: SaveData): string => JSON.stringify({
+  ...data, lastFix: null, pending: [], walk: { ...data.walk, smooth: null, anchor: null }, usualRoutes: emptyUsual(),
+}, null, 1);
 
 const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
@@ -143,6 +152,7 @@ export function parseSave(text: string): SaveData {
     friendWeek: typeof raw.friendWeek === 'string' ? raw.friendWeek : '',
     friendCards: isObj(raw.friendCards) && Object.values(raw.friendCards).every(isNum) ? raw.friendCards as Record<string, number> : {},
     walkShards: parseWalkShards(raw.walkShards),
+    usualRoutes: parseUsual(raw.usualRoutes),
   };
 }
 

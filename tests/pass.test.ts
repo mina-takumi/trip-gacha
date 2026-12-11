@@ -60,7 +60,9 @@ test('道すじが出ないときのバス停の回数は、その日のうち�
 test('通過の記録も書き出して読み込める。0.6.0 までの記録(項目が無い)も読める', () => {
   let data = applyPassRoute(emptySave(), seg, 2500, [{ spotId: 'a', alongM: 500 }]);
   data = { ...applyPassCount(data, T0, 2), lastFix: last, pending: [seg] };
-  assert.deepEqual(parseSave(exportJson(data)), data);
+  // 位置の座標(最後にいた位置・閉じている間の区間)は、書き出しファイルに入れない。通過の記録は入る
+  assert.deepEqual(parseSave(exportJson(data)), { ...data, lastFix: null, pending: [] });
+  assert.ok(!exportJson(data).includes(String(last.lat)));
   const old = JSON.parse(exportJson(emptySave()));
   for (const k of ['lastFix', 'passedAt', 'busPass', 'pending']) delete old[k];
   assert.deepEqual(parseSave(JSON.stringify(old)), emptySave());

@@ -620,9 +620,12 @@ export function cloudDeleteSheet(): string {
     </div>`;
 }
 
+/** 設定に出す「いつもの道」の1行 */
+export interface UsualView { key: string; label: string; sub: string }
+
 export function settingsScreen(
   save: SaveData, pendingImport: { data: SaveData; fileName: string } | null, cardCount: number, version: string, gpsMode: GpsMode | 'sim' | null,
-  drawPassLines: boolean, passLogLines: string[], cloud: CloudView | null, moreOpen: boolean,
+  drawPassLines: boolean, passLogLines: string[], cloud: CloudView | null, moreOpen: boolean, usual: UsualView[] = [],
 ): string {
   const confirm = pendingImport
     ? `<div class="panel">
@@ -633,6 +636,9 @@ export function settingsScreen(
       </div>`
     : '';
   const group = (title: string, rows: string) => `<h3 class="set-h">${title}</h3><div class="panel set-list">${rows}</div>`;
+  const usualGroup = usual.length === 0 ? '' : group('いつもの道', `<div class="set-row info"><span>同じ経路を続けて選んだ道は、次から聞かずに決める<small>この端末の中だけに保存する。サーバーにも書き出しにも入らない。場所の座標は持たない</small></span></div>
+      ${usual.map((u) => `<button class="set-row" data-act="usual-forget" data-key="${esc(u.key)}"><span>${esc(u.label)}<small>${esc(u.sub)}</small></span><b>消す</b></button>`).join('')}
+      ${setRow('usual-clear', 'いつもの道をすべて消す')}`);
   const more = !moreOpen ? '' : `<div class="panel set-list">
       <button class="set-row" data-act="toggle-pass-lines" aria-pressed="${drawPassLines}"><span>推測した道を地図に描く<small>閉じている間に通ったと推測した道を、点線で描く(今日の分)</small></span><b>${drawPassLines ? 'オン' : 'オフ'}</b></button>
       <div class="set-row info pass-log"><span>閉じている間の通過の記録(新しい順)<pre>${passLogLines.length ? passLogLines.map(esc).join('\n') : 'まだありません'}</pre></span></div>
@@ -654,6 +660,7 @@ export function settingsScreen(
       ${setRow('export', '記録を書き出す', 'ファイルに保存する。機種変更や控えに')}
       <label class="set-row file-label"><span>記録を読み込む<small>戻す前に確認が出る</small></span><i aria-hidden="true">›</i><input type="file" accept="application/json,.json" data-act="import-file"></label>`)}
     ${confirm}
+    ${usualGroup}
     ${group('アプリ', `${setRow('reload', '最新版にする', '新しい版が出ないときに。記録は消えない')}
       <div class="set-row info"><span>版</span><b>ベータ版 ${esc(version)}</b></div>`)}
     <button class="sec fold" data-act="more" aria-expanded="${moreOpen}"><span>その他<i aria-hidden="true">${moreOpen ? '▲' : '▼'}</i></span></button>
@@ -670,7 +677,7 @@ const NOTES: [string, string[]][] = [
     '範囲の外で回すと、その場所の範囲を出たときの確率で引く。出たあとに歩いて確率が上がっても、その場所の確率は上がらない。',
     `同じ場所は、回してから${CONFIG.cooldownMs / 60000}分待つ。待ち時間が終わったあと、もう一度その範囲に入ると、また回せる。`,
     'アプリを閉じている間に通った駅・バス停は、次に開いたときに、前に開いていた場所との間の道すじを推測して「通過」として回せる。推測なので、通っていない場所が付いたり、通った場所が付かなかったりする。日付をまたいだ移動は推測しない。',
-    '遠い移動(直線5km以上)は、通ったと思う道の候補を並べるので、合っているものを選ぶ(推測した道が先に選んである)。近い移動は聞かずに推測で決める。道すじが分からないときは、どのバス停かは決めずに「通過したバス停」の回数だけ付く。',
+    `遠い移動(直線5km以上)と、長く閉じていた・候補が紛らわしい移動は、通ったと思う道の候補を並べるので、合っているものを選ぶ(推測した道が先に選んである)。同じ経路を${CONFIG.usualMinCount}回続けて選んだ道は、次から聞かずにその経路にする(最初から選んである経路のまま決めた答えは半分に数える。自動で決めた${CONFIG.usualRecheckEvery}回ごとに1回は聞き直す。端末の中だけで、設定の「いつもの道」で消せる)。近くて分かりやすい移動は聞かずに推測で決める。道すじが分からないときは、どのバス停かは決めずに「通過したバス停」の回数だけ付く。`,
   ]],
   ['確率と移動距離', [
     '移動距離は、アプリを開いている間に数える。閉じている間の移動は、次に開いたときに推測した道のりを足す。',

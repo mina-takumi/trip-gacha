@@ -154,7 +154,7 @@ export function createCloudSync(deps: SyncDeps) {
       // 新しく始める(サーバーが空のときだけ)。遊びの記録を空にし、位置まわりと今日の距離・かけらを配った記録は端末のまま。空の記録は送らない
       if (asking.kind !== 'empty') return;
       const local = deps.getSave();
-      const next: SaveData = { ...emptySave(), lastFix: local.lastFix, pending: local.pending, walk: local.walk, walkShards: local.walkShards };
+      const next: SaveData = { ...emptySave(), lastFix: local.lastFix, pending: local.pending, walk: local.walk, walkShards: local.walkShards, usualRoutes: local.usualRoutes };
       asking = null;
       deps.setAsk(false);
       lastJson = toRemoteJson(next);
@@ -171,7 +171,7 @@ export function createCloudSync(deps: SyncDeps) {
       const local = deps.getSave();
       if (which === 'server' && remote && asking.kind === 'differ') {
         // 位置まわりはサーバーに無いので、この端末のまま
-        const next: SaveData = { ...parseSave(remote.json), lastFix: local.lastFix, pending: local.pending, walk: local.walk, walkShards: local.walkShards };
+        const next: SaveData = { ...parseSave(remote.json), lastFix: local.lastFix, pending: local.pending, walk: local.walk, walkShards: local.walkShards, usualRoutes: local.usualRoutes };
         asking = null;
         deps.setAsk(false);
         lastJson = toRemoteJson(next);
